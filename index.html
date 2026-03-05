@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BRAP: De Jure vs De Facto Analysis</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0c0c18; --surface: #151528; --border: #252540;
+    --text: #d8dce6; --muted: #7a8194; --accent: #e8b931;
+    --green: #34d399; --red: #f87171; --blue: #60a5fa; --gray: #6b7280;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 28px 20px; }
+  .container { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; font-weight: 700; color: var(--accent); letter-spacing: -0.5px; }
+  .subtitle { font-size: 0.82rem; color: var(--muted); margin-top: 5px; line-height: 1.5; }
+  .header { border-bottom: 2px solid var(--accent); padding-bottom: 14px; margin-bottom: 22px; }
+  .controls { display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; align-items: center; }
+  .btn { padding: 6px 18px; border-radius: 5px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; font-size: 0.82rem; font-weight: 600; font-family: inherit; transition: all 0.2s; }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.active { border-color: var(--accent); background: rgba(232,185,49,0.08); color: var(--accent); }
+  .toggle { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--muted); cursor: pointer; }
+  .toggle input { accent-color: var(--accent); }
+  .card { background: var(--surface); border-radius: 10px; padding: 20px; border: 1px solid var(--border); margin-bottom: 18px; }
+  .stat-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .stat-label { font-size: 0.88rem; font-weight: 600; }
+  .stat-value { font-family: 'JetBrains Mono', monospace; font-size: 1.3rem; font-weight: 600; }
+  .stat-note { font-size: 0.72rem; color: var(--muted); }
+  .chart-wrap { position: relative; width: 100%; }
+  .chart-wrap canvas { width: 100% !important; }
+  .section-note { font-size: 0.72rem; color: var(--muted); margin-bottom: 10px; line-height: 1.5; }
+  .hidden { display: none; }
+
+  /* Classification cards */
+  .cat-group { margin-bottom: 18px; }
+  .cat-header { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+  .cat-dot { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+  .cat-name { font-size: 0.88rem; font-weight: 700; }
+  .cat-count { font-size: 0.75rem; color: var(--muted); }
+  .cat-desc { font-size: 0.75rem; color: var(--muted); margin-bottom: 8px; padding-left: 19px; line-height: 1.5; }
+  .cat-states { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 19px; }
+  .state-chip { border-radius: 5px; padding: 4px 12px; font-size: 0.75rem; }
+  .state-chip .abbr { font-weight: 700; }
+  .state-chip .detail { color: var(--muted); margin-left: 6px; }
+
+  .findings { background: var(--surface); border-radius: 10px; padding: 18px; border: 1px solid var(--border); }
+  .findings h3 { font-size: 0.88rem; font-weight: 700; color: var(--accent); margin-bottom: 10px; }
+  .findings p { font-size: 0.78rem; color: #b0b8c8; line-height: 1.65; margin-bottom: 8px; }
+  .findings p:last-child { margin-bottom: 0; }
+  .findings strong { font-weight: 600; }
+
+  .legend-row { display: flex; gap: 16px; justify-content: center; margin-top: 8px; flex-wrap: wrap; }
+  .legend-item { font-size: 0.68rem; display: flex; align-items: center; gap: 4px; }
+  .legend-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <div class="header">
+    <h1>BRAP: De Jure vs De Facto Analysis</h1>
+    <p class="subtitle">Comparing evidence-based implementation scores (2017-18) with feedback-based ranks (2019).<br>Did paper reforms translate to on-ground business experience?</p>
+  </div>
+
+  <div class="controls">
+    <button class="btn active" id="btnScatter" onclick="switchView('scatter')">Score vs Rank</button>
+    <button class="btn" id="btnShift" onclick="switchView('shift')">Rank Shifts</button>
+    <button class="btn" id="btnClassify" onclick="switchView('classify')">Classification</button>
+    <label class="toggle">
+      <input type="checkbox" id="majorOnly" checked onchange="rebuild()"> Major states only
+    </label>
+  </div>
+
+  <div class="card">
+    <div class="stat-row">
+      <span class="stat-label">Spearman's ρ = <span class="stat-value" id="rhoValue"></span></span>
+      <span class="stat-note" id="rhoNote"></span>
+    </div>
+
+    <div id="viewScatter">
+      <p class="section-note">X-axis: Evidence-based implementation score (2017-18, %). Y-axis: Feedback-based rank (2019) — lower rank number = better on-ground experience. If reforms translated perfectly, high-score states would also have the best ranks.</p>
+      <div class="chart-wrap"><canvas id="scatterChart" height="420"></canvas></div>
+      <div class="legend-row">
+        <span class="legend-item"><span class="legend-dot" style="background:#34d399"></span>Consistent Reformer</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#f87171"></span>Paper Reformer</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#60a5fa"></span>Implementation Leader</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#6b7280"></span>Laggard</span>
+      </div>
+    </div>
+
+    <div id="viewShift" class="hidden">
+      <p class="section-note">Rank shift = (De Jure Rank) − (De Facto Rank). Positive bars (red) = state dropped when scoring moved to feedback. Negative bars (green) = state rose under feedback-based assessment.</p>
+      <div class="chart-wrap"><canvas id="shiftChart"></canvas></div>
+    </div>
+
+    <div id="viewClassify" class="hidden">
+      <p class="section-note" id="classifyNote"></p>
+      <div id="classifyContent"></div>
+    </div>
+  </div>
+
+  <div class="findings">
+    <h3>Key Findings</h3>
+    <p><strong style="color:#f87171">1. The methodology shift exposed a significant gap.</strong> Several states that scored above 90% on evidence-based assessment (de jure) fell to middle or bottom ranks when businesses provided feedback on actual experience (de facto). This suggests these states excelled at uploading compliance evidence but hadn't fully operationalized reforms on the ground.</p>
+    <p><strong style="color:#34d399">2. Some states surprised on the upside.</strong> States like Uttar Pradesh and Himachal Pradesh performed considerably better under feedback-based scoring than their evidence scores would predict, suggesting effective on-ground implementation even without comprehensive formal documentation.</p>
+    <p><strong style="color:#60a5fa">3. Implication for your study:</strong> Using only de jure BRAP scores from 2015–2017/18 may overstate reform effort in certain states. The common-core sub-index should be validated against de facto measures where available. The regime-interaction model in your panel regression is essential — you cannot assume the reform-to-manufacturing relationship is stable across measurement approaches.</p>
+    <p style="color:#7a8194; font-size: 0.72rem;">Note: The 2019 BRAP used 100% feedback-based scoring from over 30,000 respondents. Many NE states/UTs share tied ranks (29) due to insufficient user data. Analysis is most informative for major states.</p>
+  </div>
+</div>
+
+<script>
+const ALL_DATA = [
+  { state: "Andhra Pradesh", abbr: "AP", s2017: 98.30, r2019: 1, major: true },
+  { state: "Gujarat", abbr: "GJ", s2017: 97.99, r2019: 10, major: true },
+  { state: "Jharkhand", abbr: "JH", s2017: 98.05, r2019: 5, major: true },
+  { state: "Chhattisgarh", abbr: "CG", s2017: 97.31, r2019: 6, major: true },
+  { state: "Madhya Pradesh", abbr: "MP", s2017: 97.30, r2019: 4, major: true },
+  { state: "Rajasthan", abbr: "RJ", s2017: 95.70, r2019: 8, major: true },
+  { state: "Odisha", abbr: "OD", s2017: 92.08, r2019: 29, major: true },
+  { state: "Maharashtra", abbr: "MH", s2017: 92.88, r2019: 13, major: true },
+  { state: "Karnataka", abbr: "KA", s2017: 96.42, r2019: 17, major: true },
+  { state: "Uttar Pradesh", abbr: "UP", s2017: 92.89, r2019: 2, major: true },
+  { state: "West Bengal", abbr: "WB", s2017: 94.59, r2019: 9, major: true },
+  { state: "Tamil Nadu", abbr: "TN", s2017: 90.68, r2019: 14, major: true },
+  { state: "Telangana", abbr: "TS", s2017: 98.28, r2019: 3, major: true },
+  { state: "Haryana", abbr: "HR", s2017: 98.06, r2019: 16, major: true },
+  { state: "Delhi", abbr: "DL", s2017: 31.69, r2019: 12, major: false },
+  { state: "Punjab", abbr: "PB", s2017: 54.36, r2019: 19, major: true },
+  { state: "Himachal Pradesh", abbr: "HP", s2017: 87.90, r2019: 7, major: true },
+  { state: "Kerala", abbr: "KL", s2017: 44.82, r2019: 28, major: true },
+  { state: "Goa", abbr: "GA", s2017: 57.34, r2019: 24, major: false },
+  { state: "Puducherry", abbr: "PY", s2017: 15.65, r2019: 27, major: false },
+  { state: "Bihar", abbr: "BR", s2017: 81.91, r2019: 26, major: true },
+  { state: "Assam", abbr: "AS", s2017: 84.75, r2019: 20, major: true },
+  { state: "Uttarakhand", abbr: "UK", s2017: 94.24, r2019: 11, major: true },
+  { state: "Chandigarh", abbr: "CH", s2017: 11.54, r2019: 29, major: false },
+  { state: "Tripura", abbr: "TR", s2017: 22.45, r2019: 29, major: false },
+  { state: "Jammu & Kashmir", abbr: "JK", s2017: 32.76, r2019: 21, major: false },
+  { state: "Nagaland", abbr: "NL", s2017: 14.16, r2019: 29, major: false },
+];
+
+const CAT_COLORS = { "Consistent Reformer": "#34d399", "Paper Reformer": "#f87171", "Implementation Leader": "#60a5fa", "Laggard": "#6b7280" };
+const CAT_DESCS = {
+  "Consistent Reformer": "High de jure score AND high de facto rank — reforms on paper matched by on-ground delivery.",
+  "Paper Reformer": "High de jure score BUT low de facto rank — implemented reforms on paper but businesses didn't experience them.",
+  "Implementation Leader": "Low de jure score BUT high de facto rank — less formal reform activity yet better on-ground business experience.",
+  "Laggard": "Low on both dimensions."
+};
+
+let scatterChartInst = null, shiftChartInst = null;
+
+function getData() {
+  const majorOnly = document.getElementById("majorOnly").checked;
+  let data = majorOnly ? ALL_DATA.filter(d => d.major) : [...ALL_DATA];
+  // compute de jure ranks
+  const sorted = [...data].sort((a, b) => b.s2017 - a.s2017);
+  sorted.forEach((d, i) => d.deJureRank = i + 1);
+  const n = data.length;
+  const medianScore = [...data].sort((a, b) => a.s2017 - b.s2017)[Math.floor(n / 2)].s2017;
+  const medianRank = Math.ceil(n / 2);
+  data.forEach(d => {
+    d.shift = d.deJureRank - d.r2019;
+    const high_dj = d.s2017 >= medianScore;
+    const high_df = d.r2019 <= medianRank;
+    if (high_dj && high_df) d.category = "Consistent Reformer";
+    else if (high_dj && !high_df) d.category = "Paper Reformer";
+    else if (!high_dj && high_df) d.category = "Implementation Leader";
+    else d.category = "Laggard";
+  });
+  // spearman
+  const deJureRanks = {}, deFactoRanks = {};
+  data.forEach(d => { deJureRanks[d.abbr] = d.deJureRank; deFactoRanks[d.abbr] = d.r2019; });
+  let sumD2 = 0;
+  data.forEach(d => { const diff = deJureRanks[d.abbr] - deFactoRanks[d.abbr]; sumD2 += diff * diff; });
+  const rho = 1 - (6 * sumD2) / (n * (n * n - 1));
+  return { data, rho, medianScore, medianRank };
+}
+
+function updateRho(rho) {
+  const el = document.getElementById("rhoValue");
+  el.textContent = rho.toFixed(3);
+  el.style.color = rho > 0.5 ? "var(--green)" : rho > 0.3 ? "var(--accent)" : "var(--red)";
+  document.getElementById("rhoNote").textContent =
+    rho > 0.6 ? "Strong rank agreement" : rho > 0.4 ? "Moderate rank agreement" : "Weak rank agreement — paper reforms ≠ ground reality";
+}
+
+function buildScatter(data, medianScore, medianRank) {
+  if (scatterChartInst) scatterChartInst.destroy();
+  const ctx = document.getElementById("scatterChart").getContext("2d");
+  const points = data.map(d => ({ x: d.s2017, y: d.r2019, abbr: d.abbr, state: d.state, cat: d.category }));
+  scatterChartInst = new Chart(ctx, {
+    type: "scatter",
+    data: {
+      datasets: [{
+        data: points,
+        pointBackgroundColor: points.map(p => CAT_COLORS[p.cat]),
+        pointBorderColor: "#ffffff44",
+        pointBorderWidth: 1,
+        pointRadius: 6,
+        pointHoverRadius: 9,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      scales: {
+        x: { title: { display: true, text: "Evidence-Based Score 2017-18 (%)", color: "#7a8194", font: { size: 11, family: "DM Sans" } },
+             min: 0, max: 105, ticks: { color: "#7a8194", font: { size: 10 } }, grid: { color: "#252540" } },
+        y: { title: { display: true, text: "Feedback Rank 2019 (lower = better)", color: "#7a8194", font: { size: 11, family: "DM Sans" } },
+             reverse: true, ticks: { color: "#7a8194", font: { size: 10 } }, grid: { color: "#252540" } }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "#1a1a2e", borderColor: "#444", borderWidth: 1, titleFont: { family: "DM Sans", weight: 700, size: 12 }, bodyFont: { family: "DM Sans", size: 11 },
+          callbacks: {
+            title: (items) => { const p = items[0].raw; return `${p.state} (${p.abbr})`; },
+            label: (item) => { const p = item.raw; return [`De Jure Score: ${p.x}%`, `De Facto Rank: #${p.y}`, `Category: ${p.cat}`]; }
+          }
+        },
+        annotation: undefined
+      },
+      animation: { duration: 600, easing: "easeOutQuart" }
+    },
+    plugins: [{
+      id: "labels",
+      afterDatasetsDraw(chart) {
+        const ctx = chart.ctx;
+        ctx.font = "500 9px 'DM Sans'";
+        ctx.fillStyle = "#7a8194";
+        chart.data.datasets[0].data.forEach((p, i) => {
+          const meta = chart.getDatasetMeta(0).data[i];
+          ctx.fillText(p.abbr, meta.x + 8, meta.y - 6);
+        });
+      }
+    }, {
+      id: "medianLines",
+      beforeDatasetsDraw(chart) {
+        const ctx = chart.ctx;
+        const xScale = chart.scales.x, yScale = chart.scales.y;
+        ctx.save();
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 1;
+        // vertical median score line
+        ctx.strokeStyle = "#e8b93133";
+        const xPx = xScale.getPixelForValue(medianScore);
+        ctx.beginPath(); ctx.moveTo(xPx, yScale.top); ctx.lineTo(xPx, yScale.bottom); ctx.stroke();
+        // horizontal median rank line
+        ctx.strokeStyle = "#60a5fa33";
+        const yPx = yScale.getPixelForValue(medianRank);
+        ctx.beginPath(); ctx.moveTo(xScale.left, yPx); ctx.lineTo(xScale.right, yPx); ctx.stroke();
+        ctx.restore();
+      }
+    }]
+  });
+}
+
+function buildShift(data) {
+  if (shiftChartInst) shiftChartInst.destroy();
+  const sorted = [...data].sort((a, b) => a.shift - b.shift);
+  const canvas = document.getElementById("shiftChart");
+  canvas.height = Math.max(400, sorted.length * 24);
+  const ctx = canvas.getContext("2d");
+  shiftChartInst = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: sorted.map(d => d.abbr),
+      datasets: [{
+        data: sorted.map(d => d.shift),
+        backgroundColor: sorted.map(d => d.shift > 0 ? "#f8717199" : d.shift < 0 ? "#34d39999" : "#6b728099"),
+        borderColor: sorted.map(d => d.shift > 0 ? "#f87171" : d.shift < 0 ? "#34d399" : "#6b7280"),
+        borderWidth: 1,
+        borderRadius: 3,
+        barPercentage: 0.7,
+      }]
+    },
+    options: {
+      indexAxis: "y", responsive: true, maintainAspectRatio: false,
+      scales: {
+        x: { title: { display: true, text: "Rank Shift (positive = fell, negative = rose)", color: "#7a8194", font: { size: 10, family: "DM Sans" } },
+             ticks: { color: "#7a8194", font: { size: 10 } }, grid: { color: "#252540" } },
+        y: { ticks: { color: "#7a8194", font: { size: 10, family: "JetBrains Mono" } }, grid: { display: false } }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "#1a1a2e", borderColor: "#444", borderWidth: 1, titleFont: { family: "DM Sans", weight: 700, size: 12 }, bodyFont: { family: "DM Sans", size: 11 },
+          callbacks: {
+            title: (items) => { const d = sorted[items[0].dataIndex]; return d.state; },
+            label: (item) => {
+              const d = sorted[item.dataIndex];
+              const dir = d.shift > 0 ? `Dropped ${d.shift} places` : d.shift < 0 ? `Rose ${Math.abs(d.shift)} places` : "No change";
+              return [`De Jure Rank: #${d.deJureRank}`, `De Facto Rank: #${d.r2019}`, dir];
+            }
+          }
+        }
+      },
+      animation: { duration: 500 }
+    }
+  });
+}
+
+function buildClassify(data, medianScore, medianRank) {
+  document.getElementById("classifyNote").textContent =
+    `States classified by median split. De Jure threshold: ${medianScore.toFixed(1)}% score. De Facto threshold: rank ≤ ${medianRank}.`;
+  const container = document.getElementById("classifyContent");
+  container.innerHTML = "";
+  const cats = ["Consistent Reformer", "Paper Reformer", "Implementation Leader", "Laggard"];
+  cats.forEach(cat => {
+    const states = data.filter(d => d.category === cat).sort((a, b) => a.r2019 - b.r2019);
+    if (states.length === 0) return;
+    const group = document.createElement("div");
+    group.className = "cat-group";
+    group.innerHTML = `
+      <div class="cat-header">
+        <span class="cat-dot" style="background:${CAT_COLORS[cat]}"></span>
+        <span class="cat-name" style="color:${CAT_COLORS[cat]}">${cat}</span>
+        <span class="cat-count">(${states.length} states)</span>
+      </div>
+      <div class="cat-desc">${CAT_DESCS[cat]}</div>
+      <div class="cat-states">
+        ${states.map(s => `
+          <div class="state-chip" style="background:${CAT_COLORS[cat]}12;border:1px solid ${CAT_COLORS[cat]}44">
+            <span class="abbr" style="color:${CAT_COLORS[cat]}">${s.abbr}</span>
+            <span class="detail">Score: ${s.s2017}% → Rank: #${s.r2019}</span>
+          </div>
+        `).join("")}
+      </div>
+    `;
+    container.appendChild(group);
+  });
+}
+
+function switchView(view) {
+  document.querySelectorAll(".btn").forEach(b => b.classList.remove("active"));
+  document.getElementById("btn" + view.charAt(0).toUpperCase() + view.slice(1)).classList.add("active");
+  document.getElementById("viewScatter").classList.toggle("hidden", view !== "scatter");
+  document.getElementById("viewShift").classList.toggle("hidden", view !== "shift");
+  document.getElementById("viewClassify").classList.toggle("hidden", view !== "classify");
+  rebuild();
+}
+
+function rebuild() {
+  const { data, rho, medianScore, medianRank } = getData();
+  updateRho(rho);
+  if (!document.getElementById("viewScatter").classList.contains("hidden")) buildScatter(data, medianScore, medianRank);
+  if (!document.getElementById("viewShift").classList.contains("hidden")) buildShift(data);
+  if (!document.getElementById("viewClassify").classList.contains("hidden")) buildClassify(data, medianScore, medianRank);
+}
+
+rebuild();
+</script>
+</body>
+</html>
